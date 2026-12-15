@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Compiled NX host binaries (built per-machine for installed NX version via `python -m nx_proxy install`)
+nx_plugin/startup/*.dll
+nx_plugin/startup/*.pdb
+nx_plugin/application/*.dll
+nx_plugin/application/*.pdb
+*.dll
+*.pdb
+
+# NX part/temp/log artifacts
+*.prt
+*.syslog
+*.log
+*.png
+!assets/*.png

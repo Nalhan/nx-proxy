@@ -1,0 +1,28 @@
+!*=============================================================================
+!  nx-proxy MenuScript definition for Siemens NX (NX 1926 / 2007 / 2412+)
+!  Place the parent `nx_plugin` directory in UGII_USER_DIR or custom_dirs.dat.
+!=============================================================================
+VERSION 120
+
+EDIT UG_GATEWAY_MAIN_MENUBAR
+
+TOP_MENU
+    CASCADE_BUTTON NX_PROXY_MENU
+    LABEL NX Proxy
+END_OF_TOP_MENU
+
+MENU NX_PROXY_MENU
+
+    BUTTON NX_PROXY_STATUS
+    LABEL Proxy Bridge Status
+    ACTIONS nx_proxy_status.py
+
+    BUTTON NX_PROXY_START_FG
+    LABEL Start Foreground Fallback (Python Pump)
+    ACTIONS nx_proxy_start.py
+
+    BUTTON NX_PROXY_STOP
+    LABEL Stop Proxy Bridge
+    ACTIONS nx_proxy_stop.py
+
+END_OF_MENU
