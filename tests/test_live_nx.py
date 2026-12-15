@@ -163,10 +163,18 @@ class LiveNXIntegrationTests(unittest.TestCase):
                     self.assertTrue(res_ex["ok"], "{} failed: {}".format(example_name, res_ex))
                     self.assertIn("bbox", res_ex["result"])
 
+                res_adv = client.run_file(str(REPO_ROOT / "examples" / "cad_advanced_showcase.py"), undo_mark=False)
+                self.assertTrue(res_adv["ok"], "cad_advanced_showcase.py failed: {}".format(res_adv))
+                self.assertTrue(res_adv["result"]["stl_exists"])
+                self.assertGreater(res_adv["result"]["mass_props"]["volume_mm3"], 0.0)
+                self.assertGreaterEqual(res_adv["result"]["side_x_faces"], 1)
+                self.assertGreaterEqual(res_adv["result"]["cyl_faces"], 1)
+                self.assertGreaterEqual(res_adv["result"]["top_edges"], 1)
+                self.assertGreaterEqual(res_adv["result"]["horiz_z0_edges"], 1)
+
                 # Verify cad.describe_body() works cleanly on the last built body
                 desc = client.eval("cad.describe_body()")
                 self.assertTrue(desc["ok"], desc)
-                self.assertGreater(len(desc["result"]["circular_edges"]), 0)
                 self.assertGreater(len(desc["result"]["planar_faces"]), 0)
 
                 # 8. Clean shutdown

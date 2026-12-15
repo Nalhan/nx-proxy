@@ -284,7 +284,7 @@ def save_part(path: Optional[str] = None, part: Any = None) -> str:
 def export_step(output_path: str, part: Any = None) -> str:
     """Export the active work part to a STEP (.stp/.step) file."""
     nx = _require_nx()
-    wp = part or work_part()
+    _ = part or work_part()
     session = _session()
     creator = session.DexManager.CreateStepCreator()
     try:
@@ -297,6 +297,114 @@ def export_step(output_path: str, part: Any = None) -> str:
     finally:
         creator.Destroy()
     return str(output_path)
+
+
+def export_stl(
+    output_path: str,
+    target: Any = None,
+    chordal_tol: float = 0.05,
+    angular_tol: float = 1.0,
+    part: Any = None,
+) -> str:
+    """Export a body (or all solid bodies in work part) to a binary STL file for 3D printing."""
+    nx = _require_nx()
+    wp = part or work_part()
+    session = _session()
+    export_bodies = [target] if target is not None else bodies(part=wp, solid_only=True)
+    if not export_bodies:
+        raise ValueError("No solid bodies available to export to STL.")
+
+    creator = session.DexManager.CreateStlCreator()
+    try:
+        creator.OutputType = nx.STLCreator.OutputTypeEnum.Binary
+        creator.OutputFile = str(output_path)
+        creator.ChordalTol = float(chordal_tol)
+        creator.AngularTol = float(angular_tol)
+        creator.AutoNormalGen = True
+        creator.ExportSelectionBlock.Add(export_bodies)
+        creator.Commit()
+    finally:
+        creator.Destroy()
+    return str(output_path)
+
+
+_COLOR_MAP: Dict[str, int] = {
+    "yellow": 6,
+    "gold": 6,
+    "brass": 31,
+    "orange": 78,
+    "copper": 103,
+    "bronze": 124,
+    "walnut": 176,
+    "wood": 152,
+    "green": 36,
+    "cyan": 11,
+    "blue": 211,
+    "purple": 181,
+    "pink": 166,
+    "red": 186,
+    "white": 1,
+    "silver": 130,
+    "aluminum": 130,
+    "steel": 134,
+    "gray": 134,
+    "grey": 134,
+    "dark_gray": 141,
+    "dark_grey": 141,
+    "black": 216,
+}
+
+
+def set_color(
+    objects: Any,
+    color: Any = "steel",
+    translucency: int = 0,
+) -> int:
+    """Set display color (named string like 'brass'/'walnut'/'blue' or NX index 1..216) and translucency (0..100)."""
+    _require_nx()
+    obj_list = list(objects) if isinstance(objects, (list, tuple, set)) else [objects]
+    if not obj_list:
+        return 0
+
+    if isinstance(color, int):
+        color_id = max(1, min(216, int(color)))
+    else:
+        key = str(color).strip().lower().replace("-", "_").replace(" ", "_")
+        if key not in _COLOR_MAP:
+            raise ValueError("Unknown color {!r}. Valid names: {} or int 1..216.".format(color, sorted(_COLOR_MAP.keys())))
+        color_id = _COLOR_MAP[key]
+
+    dm = _session().DisplayManager.NewDisplayModification()
+    try:
+        dm.ApplyToAllFaces = True
+        dm.NewColor = color_id
+        dm.NewTranslucency = max(0, min(100, int(translucency)))
+        dm.Apply(obj_list)
+    finally:
+        dm.Dispose()
+    return len(obj_list)
+
+
+def mass_properties(
+    target: Any = None,
+    density_g_cm3: float = 7.85,
+    part: Any = None,
+) -> Dict[str, Any]:
+    """Compute exact surface area (mm^2), volume (mm^3), mass (g), and centroid (mm) for a solid body."""
+    b = _resolve_target(target, part=part)
+    # UF_MODL_ask_mass_props_3d units=3 -> grams & millimeters; density in g/mm^3 = density_g_cm3 / 1000
+    density_g_mm3 = float(density_g_cm3) / 1000.0
+    acc_val = [0.99] + [0.0] * 10
+    props, _stats = _uf().Modeling.AskMassProps3d(
+        [b.Tag], 1, 1, 3, density_g_mm3, 1, acc_val
+    )
+    return {
+        "surface_area_mm2": round(float(props[0]), 3),
+        "volume_mm3": round(float(props[1]), 3),
+        "mass_g": round(float(props[2]), 3),
+        "density_g_cm3": float(density_g_cm3),
+        "centroid_mm": [round(float(props[3]), 4), round(float(props[4]), 4), round(float(props[5]), 4)],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -676,6 +784,226 @@ def extrude_slot(
     sk = create_sketch(plane=plane, origin=origin, z=z, name=name, part=part)
     sketch_slot(sk, length=length, width=width, cx=cx, cy=cy, angle_deg=angle_deg, plane=plane, origin=origin, z=z, part=part)
     return extrude_sketch(sk, depth=depth, start=start, direction=direction, plane=plane, boolean=boolean, target=target, part=part)
+
+
+def extrude_regular_polygon(
+    sides: int,
+    depth: float,
+    radius: Optional[float] = None,
+    flat_to_flat: Optional[float] = None,
+    cx: float = 0.0,
+    cy: float = 0.0,
+    z: float = 0.0,
+    angle_deg: float = 0.0,
+    plane: str = "XY",
+    origin: Optional[Sequence[float]] = None,
+    start: float = 0.0,
+    direction: Optional[Sequence[float]] = None,
+    boolean: str = "create",
+    target: Any = None,
+    name: Optional[str] = None,
+    part: Any = None,
+) -> Any:
+    """Sketch a regular N-sided polygon (e.g. hex nut/pocket) and extrude it. Returns the solid Body."""
+    sk = create_sketch(plane=plane, origin=origin, z=z, name=name, part=part)
+    sketch_regular_polygon(
+        sk, sides=sides, radius=radius, flat_to_flat=flat_to_flat,
+        cx=cx, cy=cy, angle_deg=angle_deg, plane=plane, origin=origin, z=z, part=part,
+    )
+    return extrude_sketch(sk, depth=depth, start=start, direction=direction, plane=plane, boolean=boolean, target=target, part=part)
+
+
+def tube(
+    path_points: Sequence[Sequence[float]],
+    outer_diameter: float,
+    inner_diameter: float = 0.0,
+    bend_radius: Optional[float] = None,
+    boolean: str = "create",
+    target: Any = None,
+    part: Any = None,
+) -> Any:
+    """Sweep a circular tube/rod along a 3D polyline `[(x, y, z), ...]`.
+
+    When `path_points` has 3+ points, corners are automatically rounded into
+    smooth G1 tangent bends (default `bend_radius = outer_diameter`; pass
+    `bend_radius=0` for sharp mitered corners).
+    """
+    if len(path_points) < 2:
+        raise ValueError("`path_points` must have at least 2 3D points.")
+    nx = _require_nx()
+    wp = part or work_part()
+
+    raw_pts = [(float(p[0]), float(p[1]), float(p[2]) if len(p) > 2 else 0.0) for p in path_points]
+    eff_bend = float(outer_diameter) if (bend_radius is None and len(raw_pts) > 2) else float(bend_radius or 0.0)
+
+    def _sub(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> Tuple[float, float, float]:
+        return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+    def _add(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> Tuple[float, float, float]:
+        return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+    def _scale(a: Tuple[float, float, float], s: float) -> Tuple[float, float, float]:
+        return (a[0] * s, a[1] * s, a[2] * s)
+
+    def _dot(a: Tuple[float, float, float], b: Tuple[float, float, float]) -> float:
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+    def _norm(a: Tuple[float, float, float]) -> float:
+        return math.sqrt(_dot(a, a))
+
+    curves: List[Any] = []
+    if len(raw_pts) == 2 or eff_bend <= 0.0:
+        pts3 = [_pt3(p) for p in raw_pts]
+        curves = [wp.Curves.CreateLine(pts3[i], pts3[i + 1]) for i in range(len(pts3) - 1)]
+        start_pt = pts3[0]
+        use_single = len(raw_pts) == 2
+    else:
+        # Build G1-continuous lines + tangent circular bend arcs at every interior vertex
+        trim_in: List[Tuple[float, float, float]] = [raw_pts[0]]
+        trim_out: List[Tuple[float, float, float]] = [raw_pts[0]]
+        arc_specs: List[Optional[Tuple[Tuple[float, float, float], Any, float, float]]] = [None]
+
+        for i in range(1, len(raw_pts) - 1):
+            a, b, c = raw_pts[i - 1], raw_pts[i], raw_pts[i + 1]
+            v_in = _sub(a, b)
+            v_out = _sub(c, b)
+            len_in, len_out = _norm(v_in), _norm(v_out)
+            if len_in < 1e-6 or len_out < 1e-6:
+                trim_in.append(b)
+                trim_out.append(b)
+                arc_specs.append(None)
+                continue
+            u = _scale(v_in, 1.0 / len_in)
+            v = _scale(v_out, 1.0 / len_out)
+            cos_ang = max(-1.0, min(1.0, _dot(u, v)))
+            angle = math.acos(cos_ang)
+            if angle < 1e-3 or abs(math.pi - angle) < 1e-3:
+                trim_in.append(b)
+                trim_out.append(b)
+                arc_specs.append(None)
+                continue
+            half = angle / 2.0
+            max_trim = 0.45 * min(len_in, len_out)
+            t = eff_bend / math.tan(half)
+            r = eff_bend
+            if t > max_trim:
+                t = max_trim
+                r = t * math.tan(half)
+            p_in = _add(b, _scale(u, t))
+            p_out = _add(b, _scale(v, t))
+            bisector = _add(u, v)
+            bis_u = _scale(bisector, 1.0 / _norm(bisector))
+            center = _add(b, _scale(bis_u, r / math.sin(half)))
+            x_ax = _unit_vec(_sub(p_in, center))
+            z_ax = _unit_vec(_cross(_sub(p_in, center), _sub(p_out, center)))
+            y_ax = _unit_vec(_cross(z_ax, x_ax))
+            mat = wp.NXMatrices.Create(_matrix_from_axes(x_ax, y_ax, z_ax))
+            sweep = math.pi - angle
+            trim_in.append(p_in)
+            trim_out.append(p_out)
+            arc_specs.append((center, mat, r, sweep))
+
+        trim_in.append(raw_pts[-1])
+        trim_out.append(raw_pts[-1])
+        arc_specs.append(None)
+
+        for i in range(len(raw_pts) - 1):
+            p_start = trim_out[i]
+            p_end = trim_in[i + 1]
+            if _norm(_sub(p_end, p_start)) > 1e-6:
+                curves.append(wp.Curves.CreateLine(_pt3(p_start), _pt3(p_end)))
+            spec = arc_specs[i + 1]
+            if spec is not None:
+                c_pt, mat, r, sweep = spec
+                curves.append(wp.Curves.CreateArc(_pt3(c_pt), mat, r, 0.0, sweep))
+
+        start_pt = _pt3(raw_pts[0])
+        use_single = True
+
+    is_create = str(boolean).strip().lower() == "create"
+    target_body = None if is_create else _resolve_target(target, part=wp)
+    before_tags = {b.Tag for b in wp.Bodies}
+
+    tb = wp.Features.CreateTubeBuilder(nx.Features.Feature.Null)
+    try:
+        tb.Tolerance = 0.001
+        tb.OuterDiameter.RightHandSide = str(outer_diameter)
+        tb.InnerDiameter.RightHandSide = str(inner_diameter)
+        tb.OutputOption = (
+            nx.Features.TubeBuilder.Output.SingleSegment
+            if use_single
+            else nx.Features.TubeBuilder.Output.MultipleSegments
+        )
+
+        rule = wp.ScRuleFactory.CreateRuleCurveDumb(curves)
+        tb.PathSection.AddToSection(
+            [rule],
+            curves[0],
+            nx.NXObject.Null,
+            nx.NXObject.Null,
+            start_pt,
+            nx.Section.Mode.Create,
+            False,
+        )
+
+        tb.BooleanOption.Type = _bool_enum(boolean)
+        if target_body is not None:
+            tb.BooleanOption.SetTargetBodies([target_body])
+        tb.Commit()
+    finally:
+        tb.Destroy()
+
+    if target_body is not None:
+        return target_body
+    new_bodies = [b for b in wp.Bodies if b.Tag not in before_tags]
+    return new_bodies[0] if new_bodies else body(0, part=wp)
+
+
+def loft_sketches(
+    sketches: Sequence[Any],
+    solid: bool = True,
+    part: Any = None,
+) -> Any:
+    """Loft smoothly through 2+ native `sketches` using NX Through Curves. Returns the created Body."""
+    sk_list = list(sketches)
+    if len(sk_list) < 2:
+        raise ValueError("`loft_sketches` requires at least 2 sketches.")
+    nx = _require_nx()
+    wp = part or work_part()
+    before_tags = {b.Tag for b in wp.Bodies}
+
+    tc = wp.Features.CreateThroughCurvesBuilder(nx.Features.Feature.Null)
+    try:
+        tc.BodyPreference = (
+            nx.Features.ThroughCurvesBuilder.BodyPreferenceTypes.Solid
+            if solid
+            else nx.Features.ThroughCurvesBuilder.BodyPreferenceTypes.Sheet
+        )
+        tc.PositionTolerance = 0.001
+        tc.TangentTolerance = 0.05
+
+        for sk in sk_list:
+            sec = wp.Sections.CreateSection(0.00095, 0.001, 0.05)
+            curves = [obj for obj in sk.GetAllGeometry() if isinstance(obj, nx.Curve)]
+            if not curves:
+                raise ValueError("One of the sketches passed to loft_sketches has no curves.")
+            rule = wp.ScRuleFactory.CreateRuleCurveDumb(curves)
+            sec.AddToSection(
+                [rule],
+                nx.NXObject.Null,
+                nx.NXObject.Null,
+                nx.NXObject.Null,
+                nx.Point3d(0.0, 0.0, 0.0),
+                nx.Section.Mode.Create,
+                False,
+            )
+            tc.SectionsList.Append(sec)
+        tc.Commit()
+    finally:
+        tc.Destroy()
+
+    new_bodies = [b for b in wp.Bodies if b.Tag not in before_tags]
+    return new_bodies[0] if new_bodies else body(0, part=wp)
 
 
 def revolve_profile(
@@ -1075,6 +1403,255 @@ def boolean_intersect(target: Any, tools: Sequence[Any], part: Any = None) -> An
     return _boolean_bodies("intersect", target, tools, part=part)
 
 
+def _set_collector_rules(builder: Any, attr_name: str, rules: Sequence[Any], wp: Any) -> Any:
+    """Populate an NX ScCollector property whether it is pre-allocated (read-only) or None (writable)."""
+    existing = getattr(builder, attr_name, None)
+    if existing is not None:
+        existing.ReplaceRules(list(rules), False)
+        return existing
+    sc = wp.ScCollectors.CreateCollector()
+    sc.ReplaceRules(list(rules), False)
+    setattr(builder, attr_name, sc)
+    return sc
+
+
+def offset_faces(faces: Sequence[Any], distance: float, part: Any = None) -> Any:
+    """Offset (push/pull) one or more faces by `distance` (positive = outward, negative = inward)."""
+    face_list = list(faces) if isinstance(faces, (list, tuple, set)) else [faces]
+    if not face_list:
+        raise ValueError("offset_faces received an empty face list.")
+    nx = _require_nx()
+    wp = part or work_part()
+    ob = wp.Features.CreateOffsetFaceBuilder(nx.Features.Feature.Null)
+    try:
+        dist_val = float(distance)
+        ob.Distance.RightHandSide = str(abs(dist_val))
+        ob.Direction = dist_val < 0.0
+        _set_collector_rules(ob, "FaceCollector", [wp.ScRuleFactory.CreateRuleFaceDumb(face_list)], wp)
+        return ob.Commit()
+    finally:
+        ob.Destroy()
+
+
+def mirror_body(
+    target: Any = None,
+    plane: str = "YZ",
+    origin: Sequence[float] = (0.0, 0.0, 0.0),
+    unite: bool = False,
+    part: Any = None,
+) -> Any:
+    """Mirror a solid body across plane 'XY', 'XZ', or 'YZ' passing through `origin`.
+
+    Returns the mirrored Body (or the united original Body when unite=True).
+    """
+    nx = _require_nx()
+    wp = part or work_part()
+    src_body = _resolve_target(target, part=wp)
+    orig, x_ax, y_ax, norm = _plane_frame(plane=plane, origin=origin)
+    before_tags = {b.Tag for b in wp.Bodies}
+
+    datum_plane = wp.Datums.CreateFixedDatumPlane(_pt3(orig), _matrix_from_axes(x_ax, y_ax, norm))
+    mb = wp.Features.CreateMirrorBodyBuilder(nx.Features.Feature.Null)
+    try:
+        mb.Associative = True
+        mb.Plane.Value = datum_plane
+        _set_collector_rules(mb, "MirrorBodyCollector", [wp.ScRuleFactory.CreateRuleBodyDumb([src_body])], wp)
+        mb.Commit()
+    finally:
+        mb.Destroy()
+
+    new_bodies = [b for b in wp.Bodies if b.Tag not in before_tags]
+    if unite and new_bodies:
+        boolean_unite(src_body, new_bodies, part=wp)
+        return src_body
+    return new_bodies[0] if new_bodies else src_body
+
+
+def move_body(
+    target: Any = None,
+    translate: Optional[Sequence[float]] = None,
+    rotate_axis: Optional[Sequence[float]] = None,
+    rotate_origin: Sequence[float] = (0.0, 0.0, 0.0),
+    rotate_deg: float = 0.0,
+    copy: bool = False,
+    part: Any = None,
+) -> Any:
+    """Translate and/or rotate a body (in-place by default, or creating a copy when copy=True)."""
+    nx = _require_nx()
+    wp = part or work_part()
+    src_body = _resolve_target(target, part=wp)
+    active_body = src_body
+
+    do_translate = translate is not None and any(abs(float(v)) > 1e-9 for v in translate)
+    do_rotate = rotate_axis is not None and abs(float(rotate_deg)) > 1e-9
+
+    if do_translate:
+        before_tags = {b.Tag for b in wp.Bodies}
+        mo = wp.BaseFeatures.CreateMoveObjectBuilder(nx.Features.MoveObject.Null)
+        try:
+            mo.ObjectToMoveObject.Add(active_body)
+            mo.MoveObjectResult = (
+                nx.Features.MoveObjectBuilder.MoveObjectResultOptions.CopyOriginal
+                if copy
+                else nx.Features.MoveObjectBuilder.MoveObjectResultOptions.MoveOriginal
+            )
+            mo.TransformMotion.Option = nx.GeometricUtilities.ModlMotion.Options.DeltaXyz
+            mo.TransformMotion.DeltaXc.RightHandSide = str(float(translate[0]))
+            mo.TransformMotion.DeltaYc.RightHandSide = str(float(translate[1]))
+            mo.TransformMotion.DeltaZc.RightHandSide = str(float(translate[2]))
+            mo.Commit()
+        finally:
+            mo.Destroy()
+        if copy:
+            new_bodies = [b for b in wp.Bodies if b.Tag not in before_tags]
+            if new_bodies:
+                active_body = new_bodies[0]
+            copy = False  # Don't duplicate twice if both translate & rotate are requested
+
+    if do_rotate:
+        before_tags = {b.Tag for b in wp.Bodies}
+        mo = wp.BaseFeatures.CreateMoveObjectBuilder(nx.Features.MoveObject.Null)
+        try:
+            mo.ObjectToMoveObject.Add(active_body)
+            mo.MoveObjectResult = (
+                nx.Features.MoveObjectBuilder.MoveObjectResultOptions.CopyOriginal
+                if copy
+                else nx.Features.MoveObjectBuilder.MoveObjectResultOptions.MoveOriginal
+            )
+            mo.TransformMotion.Option = nx.GeometricUtilities.ModlMotion.Options.Angle
+            ax_pt = wp.Points.CreatePoint(_pt3(rotate_origin))
+            ax_dir = wp.Directions.CreateDirection(
+                _pt3(rotate_origin),
+                _vec3(_unit_vec(rotate_axis)),
+                nx.SmartObject.UpdateOption.WithinModeling,
+            )
+            mo.TransformMotion.AngularAxis = wp.Axes.CreateAxis(
+                ax_pt, ax_dir, nx.SmartObject.UpdateOption.WithinModeling
+            )
+            mo.TransformMotion.Angle.RightHandSide = str(float(rotate_deg))
+            mo.Commit()
+        finally:
+            mo.Destroy()
+        if copy:
+            new_bodies = [b for b in wp.Bodies if b.Tag not in before_tags]
+            if new_bodies:
+                active_body = new_bodies[0]
+
+    return active_body
+
+
+def pattern_linear(
+    target: Any = None,
+    count_x: int = 2,
+    pitch_x: float = 20.0,
+    dir_x: Sequence[float] = (1.0, 0.0, 0.0),
+    count_y: int = 1,
+    pitch_y: float = 0.0,
+    dir_y: Sequence[float] = (0.0, 1.0, 0.0),
+    unite_with: Any = None,
+    part: Any = None,
+) -> List[Any]:
+    """Create a 1D or 2D linear pattern of a body using native Pattern Geometry.
+
+    Returns the list of newly created bodies (or `[unite_with]` if `unite_with` is given).
+    """
+    nx = _require_nx()
+    wp = part or work_part()
+    src_body = _resolve_target(target, part=wp)
+    before_tags = {b.Tag for b in wp.Bodies}
+
+    pg = wp.Features.CreatePatternGeometryBuilder(nx.Features.PatternGeometry.Null)
+    try:
+        pg.IsAssociative = True
+        pg.GeometryToPattern.Add(src_body)
+        ps = pg.PatternService
+        ps.PatternType = nx.GeometricUtilities.PatternDefinition.PatternEnum.Linear
+
+        rect = ps.RectangularDefinition
+        rect.XDirection = wp.Directions.CreateDirection(
+            nx.Point3d(0.0, 0.0, 0.0),
+            _vec3(_unit_vec(dir_x)),
+            nx.SmartObject.UpdateOption.WithinModeling,
+        )
+        rect.XSpacing.SpaceType = nx.GeometricUtilities.PatternSpacing.SpacingType.Pitch
+        rect.XSpacing.NCopies.RightHandSide = str(int(count_x))
+        rect.XSpacing.PitchDistance.RightHandSide = str(float(pitch_x))
+
+        if int(count_y) > 1:
+            rect.UseYDirectionToggle = True
+            rect.YDirection = wp.Directions.CreateDirection(
+                nx.Point3d(0.0, 0.0, 0.0),
+                _vec3(_unit_vec(dir_y)),
+                nx.SmartObject.UpdateOption.WithinModeling,
+            )
+            rect.YSpacing.SpaceType = nx.GeometricUtilities.PatternSpacing.SpacingType.Pitch
+            rect.YSpacing.NCopies.RightHandSide = str(int(count_y))
+            rect.YSpacing.PitchDistance.RightHandSide = str(float(pitch_y))
+        pg.Commit()
+    finally:
+        pg.Destroy()
+
+    new_bodies = [b for b in wp.Bodies if b.Tag not in before_tags]
+    if unite_with is not None and new_bodies:
+        boolean_unite(unite_with, new_bodies, part=wp)
+        return [unite_with]
+    return new_bodies
+
+
+def pattern_circular(
+    target: Any = None,
+    count: int = 4,
+    axis_origin: Sequence[float] = (0.0, 0.0, 0.0),
+    axis_dir: Sequence[float] = (0.0, 0.0, 1.0),
+    span_deg: float = 360.0,
+    pitch_deg: Optional[float] = None,
+    unite_with: Any = None,
+    part: Any = None,
+) -> List[Any]:
+    """Create a circular pattern of a body around an axis using native Pattern Geometry.
+
+    Returns the list of newly created bodies (or `[unite_with]` if `unite_with` is given).
+    """
+    nx = _require_nx()
+    wp = part or work_part()
+    src_body = _resolve_target(target, part=wp)
+    before_tags = {b.Tag for b in wp.Bodies}
+
+    pg = wp.Features.CreatePatternGeometryBuilder(nx.Features.PatternGeometry.Null)
+    try:
+        pg.IsAssociative = True
+        pg.GeometryToPattern.Add(src_body)
+        ps = pg.PatternService
+        ps.PatternType = nx.GeometricUtilities.PatternDefinition.PatternEnum.Circular
+
+        circ = ps.CircularDefinition
+        ax_pt = wp.Points.CreatePoint(_pt3(axis_origin))
+        ax_dir = wp.Directions.CreateDirection(
+            _pt3(axis_origin),
+            _vec3(_unit_vec(axis_dir)),
+            nx.SmartObject.UpdateOption.WithinModeling,
+        )
+        circ.RotationAxis = wp.Axes.CreateAxis(ax_pt, ax_dir, nx.SmartObject.UpdateOption.WithinModeling)
+
+        ang = circ.AngularSpacing
+        ang.NCopies.RightHandSide = str(int(count))
+        if pitch_deg is not None:
+            ang.SpaceType = nx.GeometricUtilities.PatternSpacing.SpacingType.Pitch
+            ang.PitchAngle.RightHandSide = str(float(pitch_deg))
+        else:
+            ang.SpaceType = nx.GeometricUtilities.PatternSpacing.SpacingType.Pitch
+            ang.PitchAngle.RightHandSide = str(float(span_deg) / float(count))
+        pg.Commit()
+    finally:
+        pg.Destroy()
+
+    new_bodies = [b for b in wp.Bodies if b.Tag not in before_tags]
+    if unite_with is not None and new_bodies:
+        boolean_unite(unite_with, new_bodies, part=wp)
+        return [unite_with]
+    return new_bodies
+
+
 # ---------------------------------------------------------------------------
 # Smart Geometry Queries & Body Inspection (No Vector Math Needed!)
 # ---------------------------------------------------------------------------
@@ -1131,12 +1708,11 @@ def _face_info(face: Any) -> Dict[str, Any]:
     try:
         data = uf.Modeling.AskFaceData(face.Tag)
         # [type, point[3], dir[3], box[6], radius, rad_data, norm_dir]
+        # Note: for planar faces, dir[3] is already the outward face normal.
         pt = [round(float(v), 4) for v in data[1]]
-        direction = [float(v) for v in data[2]]
-        norm_sign = float(data[6]) if len(data) > 6 and data[6] in (-1, 1) else 1.0
-        out_norm = [round(v * norm_sign, 4) for v in direction]
+        direction = [round(float(v), 4) for v in data[2]]
         info["point"] = pt
-        info["normal"] = out_norm
+        info["normal"] = direction
         info["bbox"] = [round(float(v), 4) for v in data[3]]
         if float(data[4]) > 0:
             info["radius"] = round(float(data[4]), 4)
@@ -1375,34 +1951,131 @@ def find_bottom_faces(target: Any = None, tol: float = 0.25, part: Any = None) -
     return find_planar_faces(b, normal=(0, 0, -1), z=bb["zmin"], tol=tol, part=part)
 
 
+def find_side_faces(target: Any = None, side: str = "+X", tol: float = 0.25, part: Any = None) -> List[Any]:
+    """Find outer planar faces on side '+X', '-X', '+Y', '-Y', '+Z', or '-Z' of `target` body."""
+    b = _resolve_target(target, part=part)
+    bb = bounding_box(b, part=part)
+    key = str(side).strip().upper()
+    if key == "+X":
+        return find_planar_faces(b, normal=(1, 0, 0), x=bb["xmax"], tol=tol, part=part)
+    if key == "-X":
+        return find_planar_faces(b, normal=(-1, 0, 0), x=bb["xmin"], tol=tol, part=part)
+    if key == "+Y":
+        return find_planar_faces(b, normal=(0, 1, 0), y=bb["ymax"], tol=tol, part=part)
+    if key == "-Y":
+        return find_planar_faces(b, normal=(0, -1, 0), y=bb["ymin"], tol=tol, part=part)
+    if key == "+Z":
+        return find_planar_faces(b, normal=(0, 0, 1), z=bb["zmax"], tol=tol, part=part)
+    if key == "-Z":
+        return find_planar_faces(b, normal=(0, 0, -1), z=bb["zmin"], tol=tol, part=part)
+    raise ValueError("`side` must be one of '+X', '-X', '+Y', '-Y', '+Z', '-Z', got: {!r}".format(side))
+
+
+def find_cylindrical_faces(
+    target: Any = None,
+    radius: Optional[float] = None,
+    cx: Optional[float] = None,
+    cy: Optional[float] = None,
+    tol: float = 0.25,
+    part: Any = None,
+) -> List[Any]:
+    """Find cylindrical faces on `target` matching optional `radius`, `cx`, `cy`."""
+    nx = _require_nx()
+    b = _resolve_target(target, part=part)
+    matched = []
+    for f in b.GetFaces():
+        if f.SolidFaceType != nx.Face.FaceType.Cylindrical:
+            continue
+        fi = _face_info(f)
+        if radius is not None:
+            fr = fi.get("radius")
+            if fr is None or abs(fr - float(radius)) > tol:
+                continue
+        fp = fi.get("point")
+        if fp:
+            if cx is not None and abs(fp[0] - float(cx)) > tol:
+                continue
+            if cy is not None and abs(fp[1] - float(cy)) > tol:
+                continue
+        matched.append(f)
+    return matched
+
+
+def find_edges_on_face(face: Any, edge_type: Optional[str] = None) -> List[Any]:
+    """Return all edges bounding `face` (optional edge_type: 'linear' or 'circular')."""
+    nx = _require_nx()
+    want = str(edge_type).strip().lower() if edge_type else None
+    matched = []
+    for e in face.GetEdges():
+        if want == "linear" and e.SolidEdgeType != nx.Edge.EdgeType.Linear:
+            continue
+        if want == "circular" and e.SolidEdgeType != nx.Edge.EdgeType.Circular:
+            continue
+        matched.append(e)
+    return matched
+
+
+def find_horizontal_edges(
+    target: Any = None,
+    z: Optional[float] = None,
+    length: Optional[float] = None,
+    tol: float = 0.25,
+    part: Any = None,
+) -> List[Any]:
+    """Find linear horizontal edges (constant Z) matching optional `z` and `length`."""
+    nx = _require_nx()
+    b = _resolve_target(target, part=part)
+    matched = []
+    for e in b.GetEdges():
+        if e.SolidEdgeType != nx.Edge.EdgeType.Linear:
+            continue
+        p1, p2 = e.GetVertices()
+        if abs(p1.Z - p2.Z) > tol:
+            continue
+        if z is not None and abs(p1.Z - float(z)) > tol:
+            continue
+        elen = math.hypot(p2.X - p1.X, p2.Y - p1.Y)
+        if length is not None and abs(elen - float(length)) > tol:
+            continue
+        matched.append(e)
+    return matched
+
+
 # ---------------------------------------------------------------------------
 # Compact Cheat-Sheet Generator (for `python -m nx_proxy api`)
 # ---------------------------------------------------------------------------
 
-API_CHEATSHEET = """nx_proxy.cad Quick Reference (pre-imported as `cad` in `run` and `exec`)
-=========================================================================
-All helpers create NATIVE NX features (Sketch, Extrude, Revolve, HolePackage,
-EdgeBlend, Chamfer, Shell, Boolean) and auto-destroy builders cleanly.
+API_CHEATSHEET = """nx_proxy.cad Quick Reference (import with `from nx_proxy import cad`)
+======================================================================
+All helpers create NATIVE NX features (Sketch, Extrude, Revolve, Loft/ThroughCurves,
+Tube, HolePackage, EdgeBlend, Chamfer, Shell, OffsetFace, MirrorBody, MoveObject,
+PatternGeometry, Boolean) and auto-destroy builders cleanly.
 Use plain Python tuples for points/vectors and lowercase strings for booleans:
   boolean = "create" | "unite" | "subtract" | "intersect"
   plane   = "XY" | "XZ" | "YZ"
 
-PART & VIEW:
+PART, APPEARANCE, MEASUREMENT & EXPORT:
   cad.new_part(name="part", units="mm", directory=None) -> Part
   cad.work_part() -> Part
   cad.bodies(solid_only=True) -> list[Body]
   cad.body(index=0) -> Body
   cad.set_expression(name, value, units=None) -> Expression
+  cad.set_color(objects, color="steel", translucency=0)  # brass, walnut, wood, steel, aluminum, red, blue, ... or 1..216
+  cad.mass_properties(target=None, density_g_cm3=7.85) -> {surface_area_mm2, volume_mm3, mass_g, centroid_mm}
   cad.finish_view(view="isometric", hide_sketches=True)
   cad.save_part(path=None) -> str
   cad.export_step(output_path) -> str
+  cad.export_stl(output_path, target=None, chordal_tol=0.05, angular_tol=1.0) -> str
 
-EXTRUDE & REVOLVE (all return the solid Body):
+EXTRUDE, REVOLVE, LOFT & TUBE (all return the solid Body):
   cad.extrude_rect(width, height, depth, x=0, y=0, z=0, centered=True, plane="XY", origin=None, start=0, direction=None, boolean="create", target=None, name=None)
   cad.extrude_circle(diameter, depth, cx=0, cy=0, z=0, plane="XY", origin=None, start=0, direction=None, boolean="create", target=None, name=None)
   cad.extrude_polygon(points, depth, z=0, plane="XY", origin=None, start=0, direction=None, boolean="create", target=None, name=None)
+  cad.extrude_regular_polygon(sides, depth, radius=None, flat_to_flat=None, cx=0, cy=0, z=0, angle_deg=0, plane="XY", boolean="create", target=None)
   cad.extrude_slot(length, width, depth, cx=0, cy=0, z=0, angle_deg=0, plane="XY", origin=None, start=0, direction=None, boolean="create", target=None, name=None)
   cad.revolve_profile(points, axis_origin=(0,0,0), axis_dir=(0,0,1), angle_deg=360, plane="XZ", boolean="create", target=None, name=None)
+  cad.loft_sketches(sketches, solid=True) -> Body
+  cad.tube(path_points, outer_diameter, inner_diameter=0.0, boolean="create", target=None) -> Body
 
 CUSTOM SKETCHES:
   sk = cad.create_sketch(plane="XY", origin=None, z=0, name=None)
@@ -1420,18 +2093,26 @@ NATIVE HOLES (HolePackage — depth=None means ThroughBody):
   cad.counterbore_holes(points, hole_diameter, cbore_diameter, cbore_depth, depth=None, direction=(0,0,-1), start_chamfer=None, target=None)
   cad.countersink_holes(points, hole_diameter, csink_diameter, csink_angle=90, depth=None, direction=(0,0,-1), target=None)
 
-FILLETS, CHAMFERS, SHELL & BOOLEANS:
+FILLETS, CHAMFERS, SHELL, OFFSET, PATTERNS, MIRROR, MOVE & BOOLEANS:
   cad.fillet_edges(edges, radius)
   cad.chamfer_edges(edges, offset, second_offset=None, angle_deg=None)
   cad.shell_body(thickness, open_faces=None, target=None)
+  cad.offset_faces(faces, distance)
+  cad.mirror_body(target=None, plane="YZ", origin=(0,0,0), unite=False) -> Body
+  cad.move_body(target=None, translate=None, rotate_axis=None, rotate_origin=(0,0,0), rotate_deg=0, copy=False) -> Body
+  cad.pattern_linear(target=None, count_x=2, pitch_x=20, dir_x=(1,0,0), count_y=1, pitch_y=0, dir_y=(0,1,0), unite_with=None) -> list[Body]
+  cad.pattern_circular(target=None, count=4, axis_origin=(0,0,0), axis_dir=(0,0,1), span_deg=360, pitch_deg=None, unite_with=None) -> list[Body]
   cad.boolean_unite(target, tools) / cad.boolean_subtract(target, tools) / cad.boolean_intersect(target, tools)
 
 GEOMETRY FINDERS & INSPECTION:
   cad.bounding_box(target=None) -> {xmin,ymin,zmin,xmax,ymax,zmax,dx,dy,dz}
   cad.describe_body(target=None) -> {bbox, planar_faces, cylindrical_faces, circular_edges, vertical_edges}
   cad.find_vertical_edges(target=None, z_min=None, z_max=None, x=None, y=None, x_abs=None, y_abs=None, length=None)
+  cad.find_horizontal_edges(target=None, z=None, length=None)
   cad.find_circular_edges(target=None, z=None, radius=None, cx=None, cy=None)
   cad.find_edges_at_z(target=None, z=0.0, edge_type=None)
+  cad.find_edges_on_face(face, edge_type=None)
   cad.find_planar_faces(target=None, normal=None, z=None, x=None, y=None)
-  cad.find_top_faces(target=None) / cad.find_bottom_faces(target=None)
+  cad.find_cylindrical_faces(target=None, radius=None, cx=None, cy=None)
+  cad.find_top_faces(target=None) / cad.find_bottom_faces(target=None) / cad.find_side_faces(target=None, side="+X")
 """

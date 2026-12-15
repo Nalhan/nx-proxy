@@ -104,8 +104,8 @@ if __name__ == "__main__":
 
 ## 4. `cad.*` Cheat Sheet (Full List via `python -m nx_proxy api`)
 
-- **Part & View**: `new_part`, `work_part`, `bodies`, `body`, `set_expression`, `finish_view`, `blank_sketches`, `save_part`, `export_step`
-- **Extrude & Revolve**: `extrude_rect`, `extrude_circle`, `extrude_polygon`, `extrude_slot`, `revolve_profile`, `create_sketch`, `sketch_rect`, `sketch_circle`, `sketch_polygon`, `sketch_regular_polygon`, `sketch_slot`, `extrude_sketch`
+- **Part, Color, Mass & Export**: `new_part`, `work_part`, `bodies`, `body`, `set_expression`, `set_color`, `mass_properties`, `finish_view`, `blank_sketches`, `save_part`, `export_step`, `export_stl`
+- **Extrude, Revolve, Loft & Tube**: `extrude_rect`, `extrude_circle`, `extrude_polygon`, `extrude_regular_polygon`, `extrude_slot`, `revolve_profile`, `loft_sketches`, `tube`, `create_sketch`, `sketch_rect`, `sketch_circle`, `sketch_polygon`, `sketch_regular_polygon`, `sketch_slot`, `extrude_sketch`
 - **Native Holes**: `bolt_circle_points`, `rect_pattern_points`, `simple_holes`, `counterbore_holes`, `countersink_holes`
-- **Dress-Up & Booleans**: `fillet_edges`, `chamfer_edges`, `shell_body`, `boolean_unite`, `boolean_subtract`, `boolean_intersect`
-- **Geometry Finders**: `bounding_box`, `describe_body`, `find_vertical_edges`, `find_circular_edges`, `find_edges_at_z`, `find_planar_faces`, `find_top_faces`, `find_bottom_faces`
+- **Dress-Up, Patterns, Mirror, Move & Booleans**: `fillet_edges`, `chamfer_edges`, `shell_body`, `offset_faces`, `mirror_body`, `move_body`, `pattern_linear`, `pattern_circular`, `boolean_unite`, `boolean_subtract`, `boolean_intersect`
+- **Geometry Finders**: `bounding_box`, `describe_body`, `find_vertical_edges`, `find_horizontal_edges`, `find_circular_edges`, `find_edges_at_z`, `find_edges_on_face`, `find_planar_faces`, `find_cylindrical_faces`, `find_top_faces`, `find_bottom_faces`, `find_side_faces`
