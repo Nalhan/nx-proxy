@@ -157,7 +157,19 @@ class LiveNXIntegrationTests(unittest.TestCase):
                 member_names = {m["name"] for m in intro["members"]}
                 self.assertIn("SetOriginAndLengths", member_names)
 
-                # 7. Clean shutdown
+                # 7. Verify all high-level `nx_proxy.cad` native-feature examples live in NX
+                for example_name in ("cad_flange.py", "cad_enclosure.py", "cad_pulley.py"):
+                    res_ex = client.run_file(str(REPO_ROOT / "examples" / example_name), undo_mark=False)
+                    self.assertTrue(res_ex["ok"], "{} failed: {}".format(example_name, res_ex))
+                    self.assertIn("bbox", res_ex["result"])
+
+                # Verify cad.describe_body() works cleanly on the last built body
+                desc = client.eval("cad.describe_body()")
+                self.assertTrue(desc["ok"], desc)
+                self.assertGreater(len(desc["result"]["circular_edges"]), 0)
+                self.assertGreater(len(desc["result"]["planar_faces"]), 0)
+
+                # 8. Clean shutdown
                 shut = client.shutdown()
                 self.assertTrue(shut["ok"])
                 out, err = proc.communicate(timeout=15)

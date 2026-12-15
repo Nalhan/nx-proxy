@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from nx_proxy import __version__
+from nx_proxy import cad as _cad_module
 from nx_proxy.bridge.serializer import serialize_value
 
 
@@ -169,6 +170,7 @@ class NXExecutor:
             ns["NXOpen"] = self._nxopen
         if self._nxopen_uf is not None:
             ns["UF"] = self._nxopen_uf
+        ns["cad"] = _cad_module
         ns["theSession"] = session
         ns["session"] = session
         ns["theUfSession"] = uf_session

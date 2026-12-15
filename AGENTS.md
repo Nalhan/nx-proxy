@@ -1,177 +1,111 @@
 # Agent Guide for `nx-proxy`
 
-Use this repository to execute Python **NXOpen** scripts inside a running **Siemens NX** session. Do **not** use MCP—write normal `.py` files and run them through the CLI.
+Use this repo to create and edit CAD models inside a running **Siemens NX** session via Python scripts.
+**Always prefer the high-level `nx_proxy.cad` library (`from nx_proxy import cad`)**—it creates genuine native NX features (`Sketch`, `Extrude`, `Revolve`, `HolePackage`, `EdgeBlend`, `Chamfer`, `Shell`) in ~10–20 lines and prevents common NXOpen builder/enum mistakes.
 
 ---
 
-## 1. Check Connection First
-
-Before running any CAD script, verify NX is reachable:
+## 1. Quick Commands
 
 ```powershell
-python -m nx_proxy status
+python -m nx_proxy status                                   # Check live NX connection
+python -m nx_proxy api                                      # Print compact `cad.*` cheat sheet
+python -m nx_proxy part                                     # List bodies, features, expressions
+python -m nx_proxy inspect-body                             # Print bbox, faces, circular/vertical edges
+python -m nx_proxy run --rollback-on-error my_script.py     # Run script safely (auto-undo on error)
+python -m nx_proxy screenshot --out view.png                # Capture viewport PNG
+python -m nx_proxy undo                                     # Undo last command
 ```
 
-- If `ok` is `true` and `nx_available` is `true`, you are connected to a live NX session.
-- Check what parts are currently open:
-
-```powershell
-python -m nx_proxy session
-python -m nx_proxy part --detail full
-```
-
-- If connection fails (`CONNECTION_ERROR`), tell the user to run `python -m nx_proxy install` and restart Siemens NX (or press `Ctrl+U` in NX and select `nx_plugin\startup\NXProxyHost.dll`).
+If `status` returns `CONNECTION_ERROR`, tell the user to run `python -m nx_proxy install` and restart NX (or press `Ctrl+U` in NX and select `nx_plugin\startup\NXProxyHost.dll`).
 
 ---
 
-## 2. Standard Modeling Workflow (Follow Strictly)
+## 2. Rules (Follow Strictly)
 
-1. **Inspect before guessing**: Never guess NXOpen builder property names, enum names, or method signatures—different NX versions (2007 vs 2412) have exact names. Query the live NX session directly:
-   ```powershell
-   python -m nx_proxy introspect NXOpen.Features.HolePackageBuilder
-   python -m nx_proxy exec "import NXOpen; [x for x in dir(NXOpen.Features.ExtrudeBuilder) if not x.startswith('_')]"
-   ```
-2. **Write a standalone `.py` script file** with a `def main():` function and `if __name__ == "__main__": main()`. Return a small JSON-serializable summary dict from `main()`.
-3. **Execute with `--rollback-on-error`** so a failed script never leaves half-built geometry behind:
-   ```powershell
-   python -m nx_proxy run --rollback-on-error path/to/my_script.py
-   ```
-4. **Always destroy builders in `finally:`** (e.g. `try: ... feat = builder.Commit() finally: builder.Destroy()`).
-5. **Verify the result**:
-   - Check feature/body counts and expressions:
-     ```powershell
-     python -m nx_proxy part
-     ```
-   - Export a viewport image to visually inspect geometry (if you can view images):
-     ```powershell
-     python -m nx_proxy screenshot --out viewport.png
-     ```
-6. **Undo if needed**:
-   ```powershell
-   python -m nx_proxy undo
-   ```
+1. **Use `from nx_proxy import cad` first.** Only drop down to raw `NXOpen` for advanced features not in `cad` (every `cad.*` helper returns real native `NXOpen` objects so you can mix both freely).
+2. **Always run scripts with `--rollback-on-error`** so errors never leave broken geometry behind.
+3. **Never guess edge/face coordinates when editing an existing body.** Run `python -m nx_proxy inspect-body` (or `cad.describe_body()`) first to read exact `bbox`, planar face normals/Z-levels, and circular edge `(center, z, radius)`.
+4. **If dropping to raw `NXOpen`**, inspect the live class first with `python -m nx_proxy introspect NXOpen.<Class>` and always destroy builders in `finally: builder.Destroy()`.
+5. **Do not run `nx-proxy shutdown`** unless the user asks to stop the bridge.
 
 ---
 
-## 3. Verified Native NXOpen Patterns (Prefer Over Primitives)
+## 3. Ready-to-Copy Examples (`cad.*`)
 
-Use native parametric NX features (`Sketch`, `Extrude`, `HolePackage`, `EdgeBlend`, `Chamfer`) instead of crude primitive blocks/cylinders whenever possible. See [examples/create_native_flange.py](examples/create_native_flange.py) for a complete working example.
-
-### Create a new millimeter part and enter Modeling
+### Example A: Prismatic Flange with Native Counterbores, Keyway, Fillets & Chamfer
 ```python
-import os, time, NXOpen
+from nx_proxy import cad
 
-session = NXOpen.Session.GetSession()
-part_path = os.path.join(os.environ.get("TEMP", os.getcwd()), f"part_{int(time.time())}.prt")
-work_part = session.Parts.NewDisplay(part_path, NXOpen.Part.Units.Millimeters)
-session.Parts.SetWork(work_part)
-session.ApplicationSwitchImmediate("UG_APP_MODELING")
-```
-
-### Create a Sketch on an XY plane at `z = z_height`
-Use `CreateSimpleSketchInPlaceBuilder()` (more reliable across NX versions than `CreateSketchInPlaceBuilder2`):
-```python
-xform = work_part.Xforms.CreateXform(
-    NXOpen.Point3d(0.0, 0.0, z_height),
-    NXOpen.Vector3d(1.0, 0.0, 0.0),
-    NXOpen.Vector3d(0.0, 1.0, 0.0),
-    NXOpen.SmartObject.UpdateOption.WithinModeling,
-    1.0,
-)
-csys = work_part.CoordinateSystems.CreateCoordinateSystem(
-    xform, NXOpen.SmartObject.UpdateOption.WithinModeling
-)
-sk_builder = work_part.Sketches.CreateSimpleSketchInPlaceBuilder()
-try:
-    sk_builder.UseWorkPartOrigin = False
-    sk_builder.CoordinateSystem = csys
-    sketch = sk_builder.Commit()
-finally:
-    sk_builder.Destroy()
-
-sketch.Activate(NXOpen.Sketch.ViewReorient.FalseValue)
-try:
-    # Add curves with work_part.Curves.CreateLine / CreateArc and sketch.AddGeometry(...)
-    sketch.Update()
-finally:
-    sketch.Deactivate(NXOpen.Sketch.ViewReorient.FalseValue, NXOpen.Sketch.UpdateLevel.Model)
-```
-
-### Native Counterbored Holes (`HolePackageBuilder`)
-```python
-pts = [work_part.Points.CreatePoint(NXOpen.Point3d(x, y, 20.0)) for x, y in coords]
-hb = work_part.Features.CreateHolePackageBuilder(NXOpen.Features.HolePackage.Null)
-try:
-    hb.Tolerance = 0.001
-    hb.Type = NXOpen.Features.HolePackageBuilder.Types.GeneralHole
-    hb.GeneralHoleForm = NXOpen.Features.HolePackageBuilder.HoleForms.Counterbored
-    hb.GeneralCounterboreDiameter.RightHandSide = "14.0"
-    hb.GeneralCounterboreDepth.RightHandSide = "5.0"
-    hb.GeneralCounterboreHoleDiameter.RightHandSide = "8.5"
-    hb.HoleDepthLimitOption = NXOpen.Features.HolePackageBuilder.HoleDepthLimitOptions.ThroughBody
-    hb.CustomStartChamferEnabled = True
-    hb.CustomStartChamferOffset.RightHandSide = "0.5"
-    hb.CustomStartChamferAngle.RightHandSide = "45"
-    hb.BooleanOperation.Type = NXOpen.GeometricUtilities.BooleanOperation.BooleanType.Subtract
-    hb.BooleanOperation.SetTargetBodies([target_body])
-    hb.ProjectionDirection.ProjectDirectionMethod = (
-        NXOpen.GeometricUtilities.ProjectionOptions.DirectionType.Vector
+def main():
+    part = cad.new_part("flange", units="mm")
+    body = cad.extrude_rect(width=100, height=60, depth=20, centered=True)
+    cad.fillet_edges(cad.find_vertical_edges(body, x_abs=50, y_abs=30), radius=6)
+    cad.extrude_circle(diameter=40, z=20, depth=15, boolean="unite", target=body)
+    cad.counterbore_holes(
+        points=cad.rect_pattern_points(dx=76, dy=36, z=20),
+        hole_diameter=8.5, cbore_diameter=14, cbore_depth=5,
+        start_chamfer=0.5, target=body,
     )
-    hb.ProjectionDirection.ProjectVector = work_part.Directions.CreateDirection(
-        NXOpen.Point3d(0.0, 0.0, 20.0),
-        NXOpen.Vector3d(0.0, 0.0, -1.0),
-        NXOpen.SmartObject.UpdateOption.WithinModeling,
+    cad.simple_holes(points=[(0, 0, 35)], diameter=20, start_chamfer=0.5, target=body)
+    cad.extrude_rect(
+        width=5, height=6, depth=40, x=8, y=-3, z=35,
+        centered=False, direction=(0, 0, -1), boolean="subtract", target=body,
     )
-    hb.HolePosition.SetAllowedEntityTypes(NXOpen.Section.AllowTypes.OnlyPoints)
-    for pt in pts:
-        hb.HolePosition.AddSmartPoint(pt, 0.001)
-    hb.Commit()
-finally:
-    hb.Destroy()
+    cad.fillet_edges(cad.find_circular_edges(body, z=20, radius=20), radius=3)
+    cad.chamfer_edges(cad.find_circular_edges(body, z=35, radius=20), offset=1.5)
+    cad.finish_view()
+    return {"part": part.Leaf, "bbox": cad.bounding_box(body)}
+
+if __name__ == "__main__":
+    main()
 ```
 
-### Native Edge Blend & Chamfer
+### Example B: Shelled Enclosure with Countersunk Mounting Tabs & Slots
 ```python
-# Edge Blend (fillet)
-eb = work_part.Features.CreateEdgeBlendBuilder(NXOpen.Features.Feature.Null)
-try:
-    sc = work_part.ScCollectors.CreateCollector()
-    sc.ReplaceRules([work_part.ScRuleFactory.CreateRuleEdgeDumb(edges)], False)
-    eb.AddChainset(sc, "3.0")
-    eb.Commit()
-finally:
-    eb.Destroy()
+from nx_proxy import cad
 
-# Chamfer
-ch = work_part.Features.CreateChamferBuilder(NXOpen.Features.Chamfer.Null)
-try:
-    ch.Option = NXOpen.Features.ChamferBuilder.ChamferOption.SymmetricOffsets
-    ch.Method = NXOpen.Features.ChamferBuilder.OffsetMethod.EdgesAlongFaces
-    ch.FirstOffset = "1.5"
-    sc = work_part.ScCollectors.CreateCollector()
-    sc.ReplaceRules([work_part.ScRuleFactory.CreateRuleEdgeDumb(edges)], False)
-    ch.SmartCollector = sc
-    ch.Commit()
-finally:
-    ch.Destroy()
+def main():
+    part = cad.new_part("enclosure", units="mm")
+    body = cad.extrude_rect(width=120, height=80, depth=40, centered=True)
+    cad.fillet_edges(cad.find_vertical_edges(body, x_abs=60, y_abs=40), radius=8)
+    cad.shell_body(thickness=3.0, open_faces=cad.find_top_faces(body), target=body)
+    cad.extrude_rect(width=150, height=30, depth=6, z=0, centered=True, boolean="unite", target=body)
+    cad.countersink_holes(
+        points=[(-68, 0, 6), (68, 0, 6)],
+        hole_diameter=5.5, csink_diameter=10.5, csink_angle=90, target=body,
+    )
+    cad.extrude_slot(length=60, width=6, depth=10, cx=0, cy=0, z=-2, boolean="subtract", target=body)
+    cad.finish_view()
+    return {"part": part.Leaf, "bbox": cad.bounding_box(body)}
+
+if __name__ == "__main__":
+    main()
 ```
 
-### Frame Isometric View & Blank Construction Sketches
+### Example C: Revolved Pulley / Stepped Shaft with Bolt Circle
 ```python
-sketches = list(work_part.Sketches)
-if sketches:
-    session.DisplayManager.BlankObjects(sketches)
-work_part.ModelingViews.WorkView.Orient(
-    NXOpen.View.Canned.Isometric,
-    NXOpen.View.ScaleAdjustment.Fit,
-)
+from nx_proxy import cad
+
+def main():
+    part = cad.new_part("pulley", units="mm")
+    profile = [(10, 0), (45, 0), (45, 8), (38, 12), (38, 22), (45, 26), (45, 34), (22, 34), (22, 48), (10, 48)]
+    body = cad.revolve_profile(profile, axis_origin=(0, 0, 0), axis_dir=(0, 0, 1))
+    cad.simple_holes(points=cad.bolt_circle_points(count=6, pcd=62, z=34), diameter=6.5, start_chamfer=0.5, target=body)
+    cad.chamfer_edges(cad.find_circular_edges(body, z=48, radius=22), offset=1.5)
+    cad.finish_view()
+    return {"part": part.Leaf, "bbox": cad.bounding_box(body)}
+
+if __name__ == "__main__":
+    main()
 ```
 
 ---
 
-## 4. Common Pitfalls to Avoid
+## 4. `cad.*` Cheat Sheet (Full List via `python -m nx_proxy api`)
 
-- **`BlockFeatureBuilder` subtract**: If subtracting a block from an existing body, create the tool body with `Create` and subtract explicitly with `CreateBooleanBuilderUsingCollector` (or use `Sketch` + `Extrude` with `BooleanType.Subtract`, which is cleaner).
-- **`NX_UI_BUSY`**: If NX returns `NX_UI_BUSY`, the user has a dialog open in NX. Ask them to close/finish the dialog and retry.
-- **Do not leave broken empty parts open**: Use `--rollback-on-error` when iterating on an existing part.
-- **Do not run `nx-proxy shutdown`** unless the user asks to stop the bridge.
+- **Part & View**: `new_part`, `work_part`, `bodies`, `body`, `set_expression`, `finish_view`, `blank_sketches`, `save_part`, `export_step`
+- **Extrude & Revolve**: `extrude_rect`, `extrude_circle`, `extrude_polygon`, `extrude_slot`, `revolve_profile`, `create_sketch`, `sketch_rect`, `sketch_circle`, `sketch_polygon`, `sketch_regular_polygon`, `sketch_slot`, `extrude_sketch`
+- **Native Holes**: `bolt_circle_points`, `rect_pattern_points`, `simple_holes`, `counterbore_holes`, `countersink_holes`
+- **Dress-Up & Booleans**: `fillet_edges`, `chamfer_edges`, `shell_body`, `boolean_unite`, `boolean_subtract`, `boolean_intersect`
+- **Geometry Finders**: `bounding_box`, `describe_body`, `find_vertical_edges`, `find_circular_edges`, `find_edges_at_z`, `find_planar_faces`, `find_top_faces`, `find_bottom_faces`

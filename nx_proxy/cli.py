@@ -240,6 +240,16 @@ def _cmd_uninstall(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_api(args: argparse.Namespace) -> int:
+    from nx_proxy.cad import API_CHEATSHEET
+
+    if args.json:
+        _print_json({"ok": True, "cheatsheet": API_CHEATSHEET})
+    else:
+        print(API_CHEATSHEET.rstrip())
+    return 0
+
+
 def _cmd_setup(args: argparse.Namespace) -> int:
     repo_root = Path(__file__).resolve().parent.parent
     plugin_dir = repo_root / "nx_plugin"
@@ -340,6 +350,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_part.add_argument("--detail", choices=["summary", "full"], default="summary", help="Detail level")
     p_part.add_argument("--max-items", type=int, default=200, help="Max items per collection")
 
+    # inspect-body
+    p_ib = sub.add_parser("inspect-body", help="Inspect a body's bounding box, planar faces, and circular/vertical edges")
+    p_ib.add_argument("--index", type=int, default=0, help="Solid body index (default: 0)")
+
+    # api
+    sub.add_parser("api", help="Print compact quick-reference cheat sheet for pre-bound `cad.*` helpers")
+
     # introspect
     p_intro = sub.add_parser("introspect", help="Inspect live NXOpen / NXOpen.UF classes, methods, and docstrings")
     p_intro.add_argument("symbol", help="Dotted symbol path, e.g. NXOpen.Features.ExtrudeBuilder")
@@ -385,6 +402,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.command == "setup":
         return _cmd_setup(args)
+    if args.command == "api":
+        return _cmd_api(args)
     if args.command == "install":
         return _cmd_install(args)
     if args.command == "uninstall":
@@ -418,6 +437,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                 timeout=args.timeout or 30.0,
             )
             _print_json(resp)
+            return 0 if resp.get("ok") else 1
+
+        if args.command == "inspect-body":
+            resp = client.eval(
+                expression="cad.describe_body(cad.body({}))".format(int(args.index)),
+                timeout=args.timeout or 30.0,
+            )
+            if args.json:
+                _print_json(resp)
+            elif resp.get("ok"):
+                _print_json(resp.get("result"))
+            else:
+                return _emit_exec_result(resp, as_json=False)
             return 0 if resp.get("ok") else 1
 
         if args.command == "run":

@@ -133,10 +133,15 @@ Expected output:
 ### Step 5: Run a test modeling script in your live NX session
 
 ```powershell
-python -m nx_proxy run examples/create_native_flange.py
+python -m nx_proxy run --rollback-on-error examples/cad_flange.py
 ```
 
-This creates a new millimeter part in your live NX window using native NX features (`Sketch`, `Extrude`, `EdgeBlend`, `HolePackage` counterbored & simple holes with lead-in chamfers, and `Chamfer`), frames it Isometric, and prints the feature list. You can immediately orbit and inspect the part in NX.
+This creates a new millimeter part in your live NX window in ~15 lines using the high-level `nx_proxy.cad` native-feature library (`Sketch`, `Extrude`, `EdgeBlend`, `HolePackage` counterbored & simple holes with lead-in chamfers, and `Chamfer`), frames it Isometric, and prints the bounding box and feature count. You can immediately orbit and inspect the part in NX.
+
+More concise examples included:
+- [examples/cad_flange.py](examples/cad_flange.py) — flange with counterbores, keyway, fillets, and chamfer
+- [examples/cad_enclosure.py](examples/cad_enclosure.py) — shelled box with countersunk mounting tabs and ventilation slots
+- [examples/cad_pulley.py](examples/cad_pulley.py) — revolved stepped hub/pulley with bolt circle
 
 ---
 
@@ -147,8 +152,10 @@ All commands work with either `python -m nx_proxy <cmd>` or `nx-proxy <cmd>` (if
 | Command | What it does |
 | --- | --- |
 | `python -m nx_proxy status` | Verify bridge connection, NX version, PID, and active work part |
+| `python -m nx_proxy api` | Print the compact `cad.*` quick-reference cheat sheet (ideal for local LLMs) |
 | `python -m nx_proxy session` | List open parts, active work/display part, application, and UI lock status |
 | `python -m nx_proxy part --detail full` | Inspect bodies, features, sketches, expressions, and assembly components |
+| `python -m nx_proxy inspect-body` | Print a body's bounding box, planar faces, and circular/vertical edges |
 | `python -m nx_proxy run script.py` | Execute a `.py` NXOpen script file inside the live NX session |
 | `python -m nx_proxy run --rollback-on-error script.py` | Same as above, but automatically rolls back NX changes if the script raises |
 | `python -m nx_proxy run script.py -- --arg1 val` | Pass CLI arguments (`sys.argv`) to the script |

@@ -435,6 +435,30 @@ class ExecutorAndServerTests(unittest.TestCase):
         finally:
             nx_entrypoint._EXECUTOR = prev
 
+    def test_cad_pure_helpers_and_api_cli(self) -> None:
+        from nx_proxy import cad
+
+        bc = cad.bolt_circle_points(count=4, pcd=100, z=20)
+        self.assertEqual(len(bc), 4)
+        self.assertAlmostEqual(bc[0][0], 50.0, places=4)
+        self.assertAlmostEqual(bc[0][2], 20.0, places=4)
+
+        rp = cad.rect_pattern_points(dx=80, dy=40, z=10)
+        self.assertEqual(len(rp), 4)
+        self.assertIn((-40.0, -20.0, 10.0), rp)
+        self.assertIn((40.0, 20.0, 10.0), rp)
+
+        proc = subprocess.run(
+            [sys.executable, "-m", "nx_proxy", "api"],
+            capture_output=True,
+            text=True,
+            cwd=str(Path(__file__).resolve().parent.parent),
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("cad.counterbore_holes", proc.stdout)
+        self.assertIn("cad.revolve_profile", proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
